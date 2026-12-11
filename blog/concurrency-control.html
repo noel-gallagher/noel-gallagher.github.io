@@ -47,10 +47,61 @@
             could be implemented using compare and swap instruction
           </p>
           <p>
-            Multi-version concurrency control - this is a form of optimistic
-            locking. A process takes the current version of the record x,
-            performs some action and then compares the version it acquired
-            during initial read with the current version.
+            Multi-version concurrency control (MVCC) allows the database to
+            keep multiple versions of record x and choose which version a
+            process can see. In PostgreSQL, this lets an ordinary read see a
+            committed version while another transaction updates the record.
+          </p>
+
+          <h2>Conditional writes</h2>
+          <p>
+            Suppose process B reads record x and sees that its version is
+            <code>7</code>. When B is ready to write, it can put that version
+            in the <code>WHERE</code> clause. The database checks the expected
+            version and updates the record in a single statement.
+          </p>
+          <pre><code>UPDATE records
+SET value = 'new value', version = version + 1
+WHERE id = 42 AND version = 7
+RETURNING version;</code></pre>
+          <p>
+            Under PostgreSQL’s default
+            <a href="./db-isolation.html">Read Committed isolation level</a>,
+            if process A is already updating the row, B’s update waits and
+            then checks the condition against the latest committed version.
+            An empty result means no row matched the ID and expected version.
+            B can reread the record and decide whether to try again. Every
+            writer needs to advance the version when it changes the record
+            for this check to catch stale writes.
+            <a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL’s transaction isolation documentation</a>
+          </p>
+
+          <h2>SELECT FOR UPDATE</h2>
+          <p>
+            If process B needs to read record x and make a decision before
+            writing it, B can lock the row as part of the read. The read and
+            the update must run in the same transaction so the lock covers
+            both steps.
+          </p>
+          <pre><code>BEGIN;
+
+SELECT value, version
+FROM records
+WHERE id = 42
+FOR UPDATE;
+
+-- Use the returned row to decide whether and what to write.
+UPDATE records
+SET value = 'new value', version = version + 1
+WHERE id = 42;
+
+COMMIT;</code></pre>
+          <p>
+            PostgreSQL holds the row lock until B commits or rolls back. A
+            concurrent update, delete, or conflicting lock on the same row
+            will wait. Ordinary reads can still see a committed version of
+            the record.
+            <a href="https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS">PostgreSQL’s row locking documentation</a>
           </p>
           <a class="button blog-back-link" href="./">Back to blog</a>
         </section>
